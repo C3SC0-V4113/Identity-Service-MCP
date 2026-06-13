@@ -1,0 +1,32 @@
+{
+  "name": "identity-admin-mcp-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "@cesco_valle/identity-auth-sdk": "0.2.0",
+    "@cesco_valle/identity-contracts": "0.2.0",
+    "@modelcontextprotocol/sdk": "1.29.0",
+    "agents": "0.16.0",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "0.16.15",
+    "@cloudflare/workers-types": "4.20260613.1",
+    "@eslint/js": "10.0.1",
+    "eslint": "10.5.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.61.0",
+    "vitest": "4.1.8",
+    "wrangler": "4.100.0"
+  },
+  "packageManager": "pnpm@10.12.1"
+}
