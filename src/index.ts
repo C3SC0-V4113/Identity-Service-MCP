@@ -3,6 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ZodError } from "zod";
 import { isAuthorized, unauthorizedResponse } from "./auth.js";
 import { parseEnv, type AppEnv } from "./env.js";
+import { registerGuidance } from "./guidance.js";
 import { createIdentityAdminClient } from "./identity-admin-client.js";
 import { registerIdentityAdminTools } from "./tools/auth-tools.js";
 
@@ -13,6 +14,7 @@ function createServer(env: AppEnv): McpServer {
   });
 
   registerIdentityAdminTools(server, createIdentityAdminClient(env), env);
+  registerGuidance(server);
   return server;
 }
 

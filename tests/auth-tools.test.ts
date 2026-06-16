@@ -5,8 +5,8 @@ import type { AppEnv } from "../src/env.js";
 import type { IdentityAdminClient } from "../src/identity-admin-client.js";
 import { registerIdentityAdminTools } from "../src/tools/auth-tools.js";
 
-type ToolHandler = (input: unknown) => Promise<{ content: Array<{ type: "text"; text: string }> }>;
-type ToolResponse = { content: Array<{ type: "text"; text: string }> };
+type ToolHandler = (input: unknown) => Promise<{ content: Array<{ type: "text"; text: string }>; structuredContent?: Record<string, unknown> }>;
+type ToolResponse = { content: Array<{ type: "text"; text: string }>; structuredContent?: Record<string, unknown> };
 type MethodOverride = (...args: unknown[]) => unknown;
 
 const ADMIN_METHODS = [
@@ -62,11 +62,14 @@ function setup(overrides: Partial<Record<string, MethodOverride>> = {}): {
   tools: Record<string, ToolHandler>;
   calls: Record<string, unknown[]>;
   env: AppEnv;
+  descriptions: Record<string, string>;
 } {
   const tools: Record<string, ToolHandler> = {};
+  const descriptions: Record<string, string> = {};
   const server = {
-    tool(name: string, _description: string, _schema: unknown, handler: ToolHandler): void {
+    tool(name: string, description: string, _schema: unknown, handler: ToolHandler): void {
       tools[name] = handler;
+      descriptions[name] = description;
     },
   } as unknown as McpServer;
 
@@ -74,7 +77,7 @@ function setup(overrides: Partial<Record<string, MethodOverride>> = {}): {
   const env = createEnv();
   registerIdentityAdminTools(server, client, env);
 
-  return { tools, calls, env };
+  return { tools, calls, env, descriptions };
 }
 
 describe("registerIdentityAdminTools", () => {
@@ -272,6 +275,14 @@ describe("registerIdentityAdminTools", () => {
   });
 
   describe("read tools", () => {
+    it("describes pagination and safe approval decisions for conversational agents", () => {
+      const { descriptions } = setup();
+
+      expect(descriptions["auth.listProjectUsers"]).toContain("pagination");
+      expect(descriptions["auth.listPendingApprovals"]).toContain("auth.decideApproval");
+      expect(descriptions["auth.decideApproval"]).toContain("auth.listPendingApprovals");
+    });
+
     it("forwards the query for listProjectUsers", async () => {
       const { tools, calls } = setup();
 
@@ -294,6 +305,29 @@ describe("registerIdentityAdminTools", () => {
       await tools["auth.listPendingApprovals"]?.({ targetProjectId: "project-1", limit: 10 });
 
       expect(calls.listPendingApprovals?.[0]).toEqual({ targetProjectId: "project-1", limit: 10 });
+    });
+
+    it("adds structuredContent list metadata for pending approvals", async () => {
+      const { tools } = setup({
+        listPendingApprovals: () =>
+          Promise.resolve({ approvals: [{ approvalId: "approval-1" }], nextCursor: "next", hasMore: true }),
+      });
+
+      const response = await tools["auth.listPendingApprovals"]?.({ targetProjectId: "project-1", limit: 10 });
+
+      expect(response?.structuredContent).toMatchObject({
+        ok: true,
+        result: { approvals: [{ approvalId: "approval-1" }], nextCursor: "next", hasMore: true },
+        client: {
+          list: {
+            kind: "list",
+            itemKey: "approvals",
+            itemCount: 1,
+            pagination: { nextCursor: "next", hasMore: true },
+          },
+        },
+      });
+      expect(JSON.parse(response?.content[0]?.text ?? "null")).toEqual(response?.structuredContent);
     });
   });
 
@@ -391,14 +425,16 @@ describe("registerIdentityAdminTools", () => {
         payload: { email: "x@example.com" },
       });
 
-      expect(parseToolText(response)).toEqual({
+      const expected = {
         ok: true,
         result: {
           userId: "user-1",
           password: "[REDACTED]",
           nested: { token: "[REDACTED]", displayName: "ok" },
         },
-      });
+      };
+      expect(parseToolText(response)).toEqual(expected);
+      expect(response?.structuredContent).toEqual(expected);
     });
   });
 });

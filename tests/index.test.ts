@@ -11,6 +11,12 @@ vi.mock("@modelcontextprotocol/sdk/server/mcp.js", () => ({
     tool(): void {
       /* no-op: tool registration is covered by auth-tools.test.ts */
     }
+    registerResource(): void {
+      /* no-op: guidance registration is covered by typecheck */
+    }
+    registerPrompt(): void {
+      /* no-op: guidance registration is covered by typecheck */
+    }
   },
 }));
 

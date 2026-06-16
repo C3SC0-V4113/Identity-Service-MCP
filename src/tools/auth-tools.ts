@@ -57,6 +57,11 @@ type BaseEnvelopeInput<TPayload> = {
 
 type ToolResult = ReturnType<typeof mcpJsonResponse>;
 
+type InvokeOptions = {
+  listToolName?: string;
+  actionHints?: string[];
+};
+
 function toCreateUserPayload(payload: CreateUserInput["payload"]): CreateUserPayload {
   const result: CreateUserPayload = { email: payload.email };
   if (payload.displayName !== undefined) {
@@ -112,10 +117,10 @@ function toMutationEnvelope<TPayload>(
   return envelope;
 }
 
-async function invoke(operation: () => Promise<unknown>): Promise<ToolResult> {
+async function invoke(operation: () => Promise<unknown>, options: InvokeOptions = {}): Promise<ToolResult> {
   try {
     const result = await operation();
-    return mcpJsonResponse({ ok: true, result });
+    return mcpJsonResponse({ ok: true, result }, options);
   } catch (error) {
     return mcpErrorResponse(normalizeIdentityError(error));
   }
@@ -130,7 +135,7 @@ export function registerIdentityAdminTools(
 
   server.tool(
     "auth.createUser",
-    "Create a user in Identity-Service through the admin SDK. Requires an explicit idempotencyKey.",
+    "Create a user in Identity-Service through the admin SDK. Requires an explicit idempotencyKey, reason, and safe channel metadata. Do not include secrets in the user-facing summary.",
     createUserOperationSchema.shape,
     async (input: CreateUserInput) =>
       invoke(() =>
@@ -145,7 +150,7 @@ export function registerIdentityAdminTools(
 
   server.tool(
     "auth.assignProjectRole",
-    "Assign project roles to a user. Requires an explicit idempotencyKey.",
+    "Assign project roles to a user. Requires an explicit idempotencyKey and a clear reason/ticket reference when available. Verify the user and project before mutation.",
     assignProjectRoleOperationSchema.shape,
     async (input: AssignProjectRoleInput) =>
       invoke(() =>
@@ -160,7 +165,7 @@ export function registerIdentityAdminTools(
 
   server.tool(
     "auth.revokeProjectAccess",
-    "Revoke a user's project access. Requires an explicit idempotencyKey.",
+    "Revoke a user's project access. Requires an explicit idempotencyKey and a clear reason. Prefer checking auth.getUserAccessStatus first when the current state is unclear.",
     revokeProjectAccessOperationSchema.shape,
     async (input: UserTargetInput) =>
       invoke(() =>
@@ -175,7 +180,7 @@ export function registerIdentityAdminTools(
 
   server.tool(
     "auth.revokeSession",
-    "Revoke an Identity-Service session by sessionId or userId. Requires an explicit idempotencyKey.",
+    "Revoke an Identity-Service session by sessionId or userId. Requires an explicit idempotencyKey. Use the narrowest target available and explain the operational reason.",
     revokeSessionOperationSchema.shape,
     async (input: RevokeSessionInput) =>
       invoke(() =>
@@ -190,7 +195,7 @@ export function registerIdentityAdminTools(
 
   server.tool(
     "auth.banUser",
-    "Ban a user. Requires an explicit idempotencyKey.",
+    "Ban a user. Requires an explicit idempotencyKey and a policy-backed reason. Confirm the target user before calling.",
     banUserOperationSchema.shape,
     async (input: UserTargetInput) =>
       invoke(() =>
@@ -205,7 +210,7 @@ export function registerIdentityAdminTools(
 
   server.tool(
     "auth.unbanUser",
-    "Unban a user. Requires an explicit idempotencyKey.",
+    "Unban a user. Requires an explicit idempotencyKey and a policy-backed reason. Confirm the target user before calling.",
     unbanUserOperationSchema.shape,
     async (input: UserTargetInput) =>
       invoke(() =>
@@ -220,7 +225,7 @@ export function registerIdentityAdminTools(
 
   server.tool(
     "auth.readmitProjectMembership",
-    "Readmit a revoked project membership. Requires an explicit idempotencyKey.",
+    "Readmit a revoked project membership. Requires an explicit idempotencyKey and a clear reason. Confirm intended roleCodes before mutation.",
     readmitMembershipOperationSchema.shape,
     async (input: ReadmitMembershipInput) =>
       invoke(() =>
@@ -235,14 +240,18 @@ export function registerIdentityAdminTools(
 
   server.tool(
     "auth.listProjectUsers",
-    "List Identity-Service users for a project.",
+    "List Identity-Service users for a project. Use limit/cursor-style pagination fields when provided by the Identity response; continue listing until the requested user or page boundary is found.",
     adminListProjectUsersQuerySchema.shape,
-    async (query: ListProjectUsersInput) => invoke(() => operations.listProjectUsers(query)),
+    async (query: ListProjectUsersInput) =>
+      invoke(() => operations.listProjectUsers(query), {
+        listToolName: "auth.listProjectUsers",
+        actionHints: ["Use auth.getUserAccessStatus for a specific user when the list result is not enough."],
+      }),
   );
 
   server.tool(
     "auth.getUserAccessStatus",
-    "Get a user's access status for a project.",
+    "Get a user's access status for a project. Use before risky mutations when the current state is unclear.",
     getUserAccessStatusToolSchema.shape,
     async ({ userId, targetProjectId }: GetUserAccessStatusInput) =>
       invoke(() => operations.getUserAccessStatus(userId, { targetProjectId })),
@@ -250,14 +259,18 @@ export function registerIdentityAdminTools(
 
   server.tool(
     "auth.listPendingApprovals",
-    "List pending approvals.",
+    "List pending approvals for safe review. Page through results when the response includes cursor/nextCursor/hasMore metadata, inspect the exact approvalId and requested action, then call auth.decideApproval only with an explicit approve/reject decision.",
     adminListPendingApprovalsQuerySchema.shape,
-    async (query: ListPendingApprovalsInput) => invoke(() => operations.listPendingApprovals(query)),
+    async (query: ListPendingApprovalsInput) =>
+      invoke(() => operations.listPendingApprovals(query), {
+        listToolName: "auth.listPendingApprovals",
+        actionHints: ["After selecting one approvalId from the listed items, call auth.decideApproval with approve or reject."],
+      }),
   );
 
   server.tool(
     "auth.decideApproval",
-    "Approve or reject a pending approval. The approval operation itself is already anchored by Identity-Service.",
+    "Approve or reject a pending approval that was already anchored by Identity-Service. Use auth.listPendingApprovals first, verify the approvalId and business reason, then provide operatorUserId and optional decisionReason. Do not create a new idempotency envelope for this Identity-contract decision.",
     decideApprovalToolSchema.shape,
     async ({ approvalId, decision, operatorUserId, decisionReason }: DecideApprovalInput) => {
       const body = { decision, operatorUserId, ...(decisionReason === undefined ? {} : { decisionReason }) };
