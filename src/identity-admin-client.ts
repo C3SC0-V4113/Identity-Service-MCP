@@ -7,7 +7,7 @@ export function createIdentityAdminClient(env: AppEnv): IdentityAdminClient {
   return createAdminClient({
     baseUrl: env.IDENTITY_BASE_URL,
     token: env.IDENTITY_ADMIN_TOKEN,
-    fetch,
+    fetch: (input, init) => globalThis.fetch(input, init),
   });
 }
 
